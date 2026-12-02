@@ -250,6 +250,18 @@
             align-items: center;
             justify-content: center;
         }
+
+        #lightbox { display:none; position:fixed; inset:0; z-index:900; background:rgba(3,5,10,.92); backdrop-filter:blur(6px); align-items:center; justify-content:center; }
+        #lightbox.open { display:flex; }
+        #lb-stage { max-width:92vw; max-height:84vh; display:flex; align-items:center; justify-content:center; }
+        #lb-stage img, #lb-stage video { max-width:92vw; max-height:84vh; object-fit:contain; border-radius:1rem; }
+        .lb-btn { position:absolute; color:rgba(255,255,255,.6); background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.1); border-radius:9999px; width:48px; height:48px; font-size:22px; cursor:pointer; transition:all .2s; }
+        .lb-btn:hover { color:#fff; border-color:var(--luxury-purple); }
+        #lb-prev { left:1.5rem; top:50%; transform:translateY(-50%); }
+        #lb-next { right:1.5rem; top:50%; transform:translateY(-50%); }
+        #lb-close { top:1.5rem; right:1.5rem; }
+        #lb-count { position:absolute; bottom:1.5rem; left:50%; transform:translateX(-50%); color:rgba(255,255,255,.5); font-size:11px; letter-spacing:.3em; }
+        .media-count { position:absolute; bottom:.6rem; right:.8rem; font-size:10px; letter-spacing:.2em; color:rgba(255,255,255,.7); background:rgba(0,0,0,.5); padding:2px 8px; border-radius:9999px; pointer-events:none; }
     </style>
 </head>
 <body>
@@ -402,6 +414,14 @@
             <p class="text-white/20 text-xs tracking-[0.5em] uppercase mb-2">Sambhav Jain // Earth // 2026</p>
         </div>
     </footer>
+
+    <div id="lightbox" role="dialog" aria-modal="true" aria-label="Project media viewer" onclick="if(event.target===this)closeLightbox()">
+        <button class="lb-btn" id="lb-close" aria-label="Close" onclick="closeLightbox()">&times;</button>
+        <button class="lb-btn" id="lb-prev" aria-label="Previous" onclick="lbStep(-1)">&#8249;</button>
+        <div id="lb-stage"></div>
+        <button class="lb-btn" id="lb-next" aria-label="Next" onclick="lbStep(1)">&#8250;</button>
+        <div id="lb-count"></div>
+    </div>
 
     <script>
         // FALLBACK KNOWLEDGE SYSTEM 
@@ -650,7 +670,7 @@
         ];
 
         // --- CORE SETTINGS LOGIC ---
-        let USER_API_KEY = localStorage.getItem('gemini_api_key') || "";
+        let USER_API_KEY = (() => { try { return localStorage.getItem('gemini_api_key') || ""; } catch { return ""; } })();
         
         function toggleSettings() {
             const modal = document.getElementById('settings-modal');
@@ -663,7 +683,7 @@
         function saveSettings() {
             const input = document.getElementById('api-key-input').value.trim();
             USER_API_KEY = input;
-            localStorage.setItem('gemini_api_key', input);
+            try { localStorage.setItem('gemini_api_key', input); } catch {}
             toggleSettings();
             // Optional: Show a notification that it's saved
         }
@@ -793,6 +813,74 @@
             },
         ];
 
+        function esc(str) {
+            return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        // --- GALLERY / LIGHTBOX ---
+        const lb = { items: [], i: 0, p: -1 };
+        function mediaOf(p) {
+            const imgs = Array.isArray(p.image) ? p.image : (p.image ? [p.image] : []);
+            const vids = Array.isArray(p.video) ? p.video : (p.video ? [p.video] : []);
+            return [...vids.map(src => ({ type: 'video', src })), ...imgs.map(src => ({ type: 'image', src }))];
+        }
+        function lightboxOpen() { return document.getElementById('lightbox').classList.contains('open'); }
+        function showLb() {
+            const m = lb.items[lb.i], stage = document.getElementById('lb-stage');
+            stage.innerHTML = m.type === 'video'
+                ? `<video src="${esc(m.src)}" controls autoplay loop playsinline></video>`
+                : `<img src="${esc(m.src)}" alt="${esc(projects[lb.p].name)}">`;
+            document.getElementById('lb-count').innerText = `${lb.i + 1} / ${lb.items.length}`;
+            const multi = lb.items.length > 1;
+            document.getElementById('lb-prev').style.display = multi ? '' : 'none';
+            document.getElementById('lb-next').style.display = multi ? '' : 'none';
+        }
+        function openLightbox(pIdx) {
+            lb.p = pIdx; lb.items = mediaOf(projects[pIdx]); lb.i = 0;
+            if (!lb.items.length) return;
+            document.getElementById('lightbox').classList.add('open');
+            document.body.style.overflow = 'hidden';
+            showLb();
+        }
+        function closeLightbox() {
+            document.getElementById('lightbox').classList.remove('open');
+            document.getElementById('lb-stage').innerHTML = '';
+            document.body.style.overflow = '';
+        }
+        function lbStep(d) {
+            lb.i = (lb.i + d + lb.items.length) % lb.items.length;
+            showLb();
+        }
+        // Arrow keys also cycle the thumbnail of the card under the cursor / focused
+        const cardIdx = {};
+        function stepCard(card, d) {
+            const pIdx = +card.dataset.p, items = mediaOf(projects[pIdx]);
+            if (items.length < 2) return;
+            const cur = ((cardIdx[pIdx] || 0) + d + items.length) % items.length;
+            cardIdx[pIdx] = cur;
+            const m = items[cur];
+            card.innerHTML = (m.type === 'video'
+                ? `<video src="${esc(m.src)}" loop muted playsinline autoplay></video>`
+                : `<img src="${esc(m.src)}" alt="${esc(projects[pIdx].name)}">`)
+                + `<span class="media-count">${cur + 1} / ${items.length}</span>`;
+        }
+        function activeCard() {
+            const h = [...document.querySelectorAll('.media-container:hover')].pop();
+            return h || document.activeElement?.closest?.('.media-container') || null;
+        }
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && lightboxOpen()) closeLightbox();
+            if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.classList?.contains('media-container')) {
+                e.preventDefault(); openLightbox(+document.activeElement.dataset.p);
+            }
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            if (gameActive || gamePaused) return;
+            const d = e.key === 'ArrowRight' ? 1 : -1;
+            if (lightboxOpen()) { e.preventDefault(); lbStep(d); return; }
+            const card = activeCard();
+            if (card) { e.preventDefault(); stepCard(card, d); }
+        });
+
         function render() {
             const grid = document.getElementById('project-grid');
             grid.innerHTML = projects.map((p, pIdx) => {
@@ -800,18 +888,20 @@
                 const images = Array.isArray(p.image) ? p.image : (p.image ? [p.image] : []);
                 const videos = Array.isArray(p.video) ? p.video : (p.video ? [p.video] : []);
                 
+                const total = videos.length + images.length;
+                const badge = total > 1 ? `<span class="media-count">1 / ${total}</span>` : '';
                 if (videos.length > 0) {
-                    mediaHtml = `<div class="media-container"><video src="${videos[0]}" loop muted playsinline onmouseenter="this.play()" onmouseleave="this.pause()"></video></div>`;
+                    mediaHtml = `<div class="media-container" data-p="${pIdx}" tabindex="0" onclick="openLightbox(${pIdx})"><video src="${esc(videos[0])}" loop muted playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>${badge}</div>`;
                 } else if (images.length > 0) {
-                    mediaHtml = `<div class="media-container"><img src="${images[0]}" alt="${p.name}" loading="lazy"></div>`;
+                    mediaHtml = `<div class="media-container" data-p="${pIdx}" tabindex="0" onclick="openLightbox(${pIdx})"><img src="${esc(images[0])}" alt="${esc(p.name)}" loading="lazy">${badge}</div>`;
                 }
 
                 return `<div class="project-card p-8 rounded-3xl flex flex-col h-full">
                     ${mediaHtml}
-                    <div class="flex justify-between items-center mb-4"><span class="category-tag">${p.type}</span><span class="text-[10px] text-white/30 tracking-widest">${p.date}</span></div>
-                    <h3 class="text-2xl font-light text-white mb-4 tracking-tight">${p.name}</h3>
-                    <p class="text-sm text-white/50 mb-8 leading-relaxed font-light flex-grow">${p.description}</p>
-                    <div class="flex flex-wrap gap-4 mt-auto">${(p.links || []).map(l => `<a href="${l.url}" target="_blank" rel="noopener noreferrer" class="text-[9px] uppercase tracking-widest text-violet-400 hover:text-white border-b border-violet-400/20 hover:border-white transition-all">${l.label}</a>`).join('')}</div>
+                    <div class="flex justify-between items-center mb-4"><span class="category-tag">${esc(p.type)}</span><span class="text-[10px] text-white/30 tracking-widest">${esc(p.date)}</span></div>
+                    <h3 class="text-2xl font-light text-white mb-4 tracking-tight">${esc(p.name)}</h3>
+                    <p class="text-sm text-white/50 mb-8 leading-relaxed font-light flex-grow">${esc(p.description)}</p>
+                    <div class="flex flex-wrap gap-4 mt-auto">${(p.links || []).map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" class="text-[9px] uppercase tracking-widest text-violet-400 hover:text-white border-b border-violet-400/20 hover:border-white transition-all">${esc(l.label)}</a>`).join('')}</div>
                 </div>`;
             }).join('');
         }
@@ -832,9 +922,10 @@
             Tone: Academic but accessible. No poetry. Under 150 words total.`;
 
             try {
-                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${USER_API_KEY}`, {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    signal: AbortSignal.timeout(10000),
+                    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': USER_API_KEY },
                     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
                 });
                 
